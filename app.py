@@ -95,8 +95,14 @@ class MainWindow(QMainWindow):
         self.file_list.files_dropped.connect(self.add_files)
         self.file_list.addItem("Drop photos here or choose them with the button below")
 
-        choose_files = QPushButton("Choose Photos")
-        choose_files.clicked.connect(self.choose_files)
+        self.choose_files_button = QPushButton("Choose Photos")
+        self.choose_files_button.clicked.connect(self.choose_files)
+        self.clear_files_button = QPushButton("Clear Photo List")
+        self.clear_files_button.clicked.connect(self.clear_files)
+        self.clear_files_button.setEnabled(False)
+        file_actions = QHBoxLayout()
+        file_actions.addWidget(self.choose_files_button)
+        file_actions.addWidget(self.clear_files_button)
         self.destination_label = QLabel("No output folder selected")
         choose_destination = QPushButton("Choose Output Folder")
         choose_destination.clicked.connect(self.choose_destination)
@@ -112,8 +118,9 @@ class MainWindow(QMainWindow):
         self.process_button.setDefault(True)
         self.process_button.clicked.connect(self.process_files)
 
-        for widget in (title, subtitle, self.file_list, choose_files):
+        for widget in (title, subtitle, self.file_list):
             layout.addWidget(widget)
+        layout.addLayout(file_actions)
         layout.addLayout(destination_row)
         layout.addWidget(self.progress)
         layout.addWidget(self.status)
@@ -139,6 +146,15 @@ class MainWindow(QMainWindow):
         names, _ = QFileDialog.getOpenFileNames(self, "Choose Photos", "", "Images (*.jpg *.jpeg *.png *.webp)")
         self.add_files([Path(name) for name in names])
 
+    def clear_files(self) -> None:
+        """Remove the completed batch so only newly added photos are processed."""
+        self.files.clear()
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
+        self.status.setText("Photo list cleared. Add a new batch to continue.")
+        self.refresh_file_list()
+        self.update_process_state()
+
     def choose_destination(self) -> None:
         directory = QFileDialog.getExistingDirectory(self, "Choose Output Folder")
         if directory:
@@ -147,12 +163,14 @@ class MainWindow(QMainWindow):
             self.update_process_state()
 
     def update_process_state(self) -> None:
-        self.process_button.setEnabled(bool(self.files and self.destination))
+        is_processing = self.thread is not None
+        self.process_button.setEnabled(bool(self.files and self.destination) and not is_processing)
+        self.clear_files_button.setEnabled(bool(self.files) and not is_processing)
+        self.choose_files_button.setEnabled(not is_processing)
 
     def process_files(self) -> None:
         if not self.destination:
             return
-        self.process_button.setEnabled(False)
         self.progress.setRange(0, len(self.files))
         self.thread = QThread(self)
         self.worker = ProcessingWorker(self.files.copy(), self.destination)
@@ -164,12 +182,14 @@ class MainWindow(QMainWindow):
         self.worker.completed.connect(self.worker.deleteLater)
         self.thread.finished.connect(self.thread.deleteLater)
         self.thread.finished.connect(self.clear_worker)
+        self.update_process_state()
         self.thread.start()
 
     @Slot()
     def clear_worker(self) -> None:
         self.worker = None
         self.thread = None
+        self.update_process_state()
 
     @Slot(int, int, str)
     def on_progress(self, value: int, total: int, message: str) -> None:
