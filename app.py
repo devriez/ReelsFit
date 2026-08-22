@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QThread, Signal, Slot
+from PySide6.QtCore import QObject, QSettings, QThread, Signal, Slot
 from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
     QApplication,
@@ -36,6 +36,7 @@ BACKGROUND_OPTIONS = {
     "Sky Blue": ("solid", (218, 232, 244)),
     "Sage Green": ("solid", (220, 231, 220)),
 }
+CUSTOM_COLOR_KEY = "custom_background_color"
 
 
 class ProcessingWorker(QObject):
@@ -99,6 +100,8 @@ class MainWindow(QMainWindow):
         self.worker: ProcessingWorker | None = None
         self.background_style = "blur"
         self.background_color = (18, 18, 18)
+        self.settings = QSettings("Reels Photo Prep", "Reels Photo Prep")
+        self.has_completed_processing = False
 
         self.setWindowTitle("Reels Photo Prep")
         self.setMinimumSize(620, 580)
@@ -137,7 +140,9 @@ class MainWindow(QMainWindow):
         background_label = QLabel("Background")
         self.background_selector = QComboBox()
         self.background_selector.addItems([*BACKGROUND_OPTIONS, "Custom Color…"])
-        self.background_selector.currentTextChanged.connect(self.choose_background)
+        self.custom_color_index = self.background_selector.count() - 1
+        self.restore_custom_color()
+        self.background_selector.currentIndexChanged.connect(self.choose_background)
         self.custom_color_label = QLabel("")
         background_row = QHBoxLayout()
         background_row.addWidget(background_label)
@@ -166,8 +171,21 @@ class MainWindow(QMainWindow):
         new_files = [path for path in candidates if path.is_file() and path.suffix.lower() in SUPPORTED_EXTENSIONS]
         known = set(self.files)
         self.files.extend(path for path in new_files if path not in known)
+        self.update_automatic_destination()
         self.refresh_file_list()
         self.update_process_state()
+
+    def update_automatic_destination(self) -> None:
+        """Use the source folder only while preparing the first, single-folder batch."""
+        if self.has_completed_processing or not self.files:
+            return
+
+        source_folders = {file_path.parent for file_path in self.files}
+        if len(source_folders) == 1:
+            self.set_destination(source_folders.pop())
+        else:
+            self.destination = None
+            self.destination_label.setText("Choose an output folder manually")
 
     def refresh_file_list(self) -> None:
         self.file_list.clear()
@@ -193,17 +211,30 @@ class MainWindow(QMainWindow):
     def choose_destination(self) -> None:
         directory = QFileDialog.getExistingDirectory(self, "Choose Output Folder")
         if directory:
-            self.destination = Path(directory)
-            self.destination_label.setText(self.destination.name)
-            self.update_process_state()
+            self.set_destination(Path(directory))
 
-    def choose_background(self, option: str) -> None:
-        if option == "Custom Color…":
+    def set_destination(self, directory: Path) -> None:
+        self.destination = directory
+        self.destination_label.setText(directory.name or str(directory))
+        self.update_process_state()
+
+    def restore_custom_color(self) -> None:
+        """Show the most recently chosen custom color, if one was saved."""
+        saved_color = self.settings.value(CUSTOM_COLOR_KEY, "", type=str)
+        color = QColor(saved_color)
+        if color.isValid():
+            self.background_color = (color.red(), color.green(), color.blue())
+            self.background_selector.setItemText(self.custom_color_index, f"Custom Color ({color.name().upper()})")
+
+    def choose_background(self, index: int) -> None:
+        if index == self.custom_color_index:
             color = QColorDialog.getColor(QColor(*self.background_color), self, "Choose Background Color")
             if color.isValid():
                 self.background_style = "solid"
                 self.background_color = (color.red(), color.green(), color.blue())
                 self.custom_color_label.setText(color.name().upper())
+                self.background_selector.setItemText(index, f"Custom Color ({color.name().upper()})")
+                self.settings.setValue(CUSTOM_COLOR_KEY, color.name())
             else:
                 self.background_selector.blockSignals(True)
                 self.background_selector.setCurrentText("Blurred Photo")
@@ -212,6 +243,7 @@ class MainWindow(QMainWindow):
                 self.custom_color_label.setText("")
             return
 
+        option = self.background_selector.itemText(index)
         self.background_style, color = BACKGROUND_OPTIONS[option]
         self.custom_color_label.setText("")
         if color is not None:
@@ -257,6 +289,7 @@ class MainWindow(QMainWindow):
 
     @Slot(list, list)
     def on_completed(self, successful: list[Path], failed: list[str]) -> None:
+        self.has_completed_processing = True
         self.progress.setValue(len(self.files))
         self.update_process_state()
         self.status.setText(f"Done: {len(successful)} of {len(self.files)} files.")
