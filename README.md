@@ -2,7 +2,7 @@
 
 Small local macOS app that turns JPG, JPEG, PNG, and WEBP files into 1080×1920 PNGs for Instagram Reels.
 
-The original photo always remains fully visible in the center, with no cropping or distortion. The remaining space is filled with an enlarged, darkened, heavily blurred version of the same image.
+The original photo always remains fully visible in the center, with no cropping or distortion. Choose either an enlarged, darkened, heavily blurred version of the same image or a solid background color from the built-in palette (including a custom color).
 
 ## Installation
 

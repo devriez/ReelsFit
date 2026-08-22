@@ -6,9 +6,11 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QThread, Signal, Slot
-from PySide6.QtGui import QDragEnterEvent, QDropEvent
+from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
     QApplication,
+    QColorDialog,
+    QComboBox,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -24,16 +26,34 @@ from PySide6.QtWidgets import (
 from reels_processor import prepare_for_reels
 
 SUPPORTED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+BACKGROUND_OPTIONS = {
+    "Blurred Photo": ("blur", None),
+    "Black": ("solid", (18, 18, 18)),
+    "White": ("solid", (255, 255, 255)),
+    "Warm Beige": ("solid", (235, 226, 212)),
+    "Light Gray": ("solid", (226, 228, 232)),
+    "Soft Pink": ("solid", (244, 221, 224)),
+    "Sky Blue": ("solid", (218, 232, 244)),
+    "Sage Green": ("solid", (220, 231, 220)),
+}
 
 
 class ProcessingWorker(QObject):
     progress = Signal(int, int, str)
     completed = Signal(list, list)
 
-    def __init__(self, files: list[Path], destination: Path) -> None:
+    def __init__(
+        self,
+        files: list[Path],
+        destination: Path,
+        background_style: str,
+        background_color: tuple[int, int, int],
+    ) -> None:
         super().__init__()
         self.files = files
         self.destination = destination
+        self.background_style = background_style
+        self.background_color = background_color
 
     @Slot()
     def run(self) -> None:
@@ -42,7 +62,9 @@ class ProcessingWorker(QObject):
         for index, file_path in enumerate(self.files, start=1):
             self.progress.emit(index - 1, len(self.files), f"Processing: {file_path.name}")
             try:
-                successful.append(prepare_for_reels(file_path, self.destination))
+                successful.append(
+                    prepare_for_reels(file_path, self.destination, self.background_style, self.background_color)
+                )
             except Exception as error:  # Show per-file errors without losing the batch.
                 failed.append(f"{file_path.name}: {error}")
             self.progress.emit(index, len(self.files), f"Done: {file_path.name}")
@@ -75,9 +97,11 @@ class MainWindow(QMainWindow):
         self.destination: Path | None = None
         self.thread: QThread | None = None
         self.worker: ProcessingWorker | None = None
+        self.background_style = "blur"
+        self.background_color = (18, 18, 18)
 
         self.setWindowTitle("Reels Photo Prep")
-        self.setMinimumSize(620, 540)
+        self.setMinimumSize(620, 580)
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -110,6 +134,16 @@ class MainWindow(QMainWindow):
         destination_row.addWidget(choose_destination)
         destination_row.addWidget(self.destination_label, 1)
 
+        background_label = QLabel("Background")
+        self.background_selector = QComboBox()
+        self.background_selector.addItems([*BACKGROUND_OPTIONS, "Custom Color…"])
+        self.background_selector.currentTextChanged.connect(self.choose_background)
+        self.custom_color_label = QLabel("")
+        background_row = QHBoxLayout()
+        background_row.addWidget(background_label)
+        background_row.addWidget(self.background_selector, 1)
+        background_row.addWidget(self.custom_color_label)
+
         self.progress = QProgressBar()
         self.progress.setValue(0)
         self.status = QLabel("Add photos and choose an output folder.")
@@ -122,6 +156,7 @@ class MainWindow(QMainWindow):
             layout.addWidget(widget)
         layout.addLayout(file_actions)
         layout.addLayout(destination_row)
+        layout.addLayout(background_row)
         layout.addWidget(self.progress)
         layout.addWidget(self.status)
         layout.addWidget(self.process_button)
@@ -162,18 +197,41 @@ class MainWindow(QMainWindow):
             self.destination_label.setText(self.destination.name)
             self.update_process_state()
 
+    def choose_background(self, option: str) -> None:
+        if option == "Custom Color…":
+            color = QColorDialog.getColor(QColor(*self.background_color), self, "Choose Background Color")
+            if color.isValid():
+                self.background_style = "solid"
+                self.background_color = (color.red(), color.green(), color.blue())
+                self.custom_color_label.setText(color.name().upper())
+            else:
+                self.background_selector.blockSignals(True)
+                self.background_selector.setCurrentText("Blurred Photo")
+                self.background_selector.blockSignals(False)
+                self.background_style = "blur"
+                self.custom_color_label.setText("")
+            return
+
+        self.background_style, color = BACKGROUND_OPTIONS[option]
+        self.custom_color_label.setText("")
+        if color is not None:
+            self.background_color = color
+
     def update_process_state(self) -> None:
         is_processing = self.thread is not None
         self.process_button.setEnabled(bool(self.files and self.destination) and not is_processing)
         self.clear_files_button.setEnabled(bool(self.files) and not is_processing)
         self.choose_files_button.setEnabled(not is_processing)
+        self.background_selector.setEnabled(not is_processing)
 
     def process_files(self) -> None:
         if not self.destination:
             return
         self.progress.setRange(0, len(self.files))
         self.thread = QThread(self)
-        self.worker = ProcessingWorker(self.files.copy(), self.destination)
+        self.worker = ProcessingWorker(
+            self.files.copy(), self.destination, self.background_style, self.background_color
+        )
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run)
         self.worker.progress.connect(self.on_progress)

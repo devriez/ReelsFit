@@ -7,8 +7,13 @@ from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 CANVAS_SIZE = (1080, 1920)
 
 
-def prepare_for_reels(source_path: Path, destination_dir: Path) -> Path:
-    """Create a 1080×1920 PNG with an uncropped photo over a blurred backdrop."""
+def prepare_for_reels(
+    source_path: Path,
+    destination_dir: Path,
+    background_style: str = "blur",
+    background_color: tuple[int, int, int] = (20, 20, 20),
+) -> Path:
+    """Create a 1080×1920 PNG with an uncropped photo and selected backdrop."""
     with Image.open(source_path) as original:
         original = ImageOps.exif_transpose(original)
         if original.mode in ("RGBA", "LA") or (original.mode == "P" and "transparency" in original.info):
@@ -18,11 +23,14 @@ def prepare_for_reels(source_path: Path, destination_dir: Path) -> Path:
         else:
             original = original.convert("RGB")
 
-        # The background fills the canvas, so cropping here is intentional and invisible
-        # behind the complete foreground image.
-        background = ImageOps.fit(original, CANVAS_SIZE, method=Image.Resampling.LANCZOS)
-        background = background.filter(ImageFilter.GaussianBlur(radius=34))
-        background = ImageEnhance.Brightness(background).enhance(0.62)
+        if background_style == "solid":
+            background = Image.new("RGB", CANVAS_SIZE, background_color)
+        else:
+            # The background fills the canvas, so cropping here is intentional and
+            # invisible behind the complete foreground image.
+            background = ImageOps.fit(original, CANVAS_SIZE, method=Image.Resampling.LANCZOS)
+            background = background.filter(ImageFilter.GaussianBlur(radius=34))
+            background = ImageEnhance.Brightness(background).enhance(0.62)
 
         foreground = ImageOps.contain(original, CANVAS_SIZE, method=Image.Resampling.LANCZOS)
         foreground = ImageEnhance.Contrast(foreground).enhance(1.03)
